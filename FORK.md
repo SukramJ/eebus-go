@@ -12,7 +12,7 @@ Branch `eebus2mqtt` = upstream tag `v0.8.0` plus, in `usecases/usecase` and `use
 | a54bceb | fix(usecase): look up and modify available entity scenarios atomically (by Björn, from bjoe10/eebus-go e942e6c) | enbility/eebus-go#274 |
 | 239cbd8 | fix(usecase): return a copy from RemoteEntitiesScenarios | enbility/eebus-go#401, PR #402 |
 | f85da2c | fix(usecase): sort a copy of the required server features | enbility/eebus-go#403, PR #404 |
-| c287392 | fix(cs): subscribe the heartbeat when the binding event comes first | not reported yet |
+| c287392 | fix(cs): subscribe the heartbeat when the binding event comes first | enbility/eebus-go#405, PR #406 |
 
 Tags: `v0.8.0-sukramj.N`. The module path stays `github.com/enbility/eebus-go`;
 consumers use a `replace` directive. License: MIT, unchanged (see LICENSE).
