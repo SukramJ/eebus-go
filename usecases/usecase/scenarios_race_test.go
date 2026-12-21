@@ -29,8 +29,8 @@ func TestRemoteEntitiesScenariosSharesBackingArray(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 1000; i++ {
-			u.removeEntityIndexFromAvailableEntityScenarios(0)
 			u.mux.Lock()
+			u.removeEntityIndexFromAvailableEntityScenariosLocked(0)
 			u.availableEntityScenarios = append(u.availableEntityScenarios,
 				api.RemoteEntityScenarios{Scenarios: []uint{uint(i)}})
 			u.mux.Unlock()
