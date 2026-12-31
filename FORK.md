@@ -5,7 +5,8 @@ This fork exists only to pin fixes for
 carries equivalents. It is not a development fork; report issues upstream
 at [enbility/eebus-go](https://github.com/enbility/eebus-go).
 
-Branch `eebus2mqtt` = upstream tag `v0.8.0` plus, in `usecases/usecase` and `usecases/cs`:
+Branch `eebus2mqtt` = upstream tag `v0.8.0` plus, in `features/internal`,
+`usecases/usecase`, `usecases/internal`, `usecases/cs` and `usecases/cem`:
 
 | Commit | Subject | Upstream |
 | --- | --- | --- |
@@ -13,6 +14,10 @@ Branch `eebus2mqtt` = upstream tag `v0.8.0` plus, in `usecases/usecase` and `use
 | 239cbd8 | fix(usecase): return a copy from RemoteEntitiesScenarios | enbility/eebus-go#401, PR #402 |
 | f85da2c | fix(usecase): sort a copy of the required server features | enbility/eebus-go#403, PR #404 |
 | c287392 | fix(cs): subscribe the heartbeat when the binding event comes first | enbility/eebus-go#405, PR #406 |
+| f87136b | fix(features): accept remote data with missing elements | not reported yet |
+| 8d1599c | fix(usecase): report one change per entity and use case message | not reported yet |
+| 53d8b4c | fix(cs): decide on everything a write changes | not reported yet |
+| a7a5163 | fix(cs): deny a write with a message counter that is in use | not reported yet |
 
 Tags: `v0.8.0-sukramj.N`. The module path stays `github.com/enbility/eebus-go`;
 consumers use a `replace` directive. License: MIT, unchanged (see LICENSE).
