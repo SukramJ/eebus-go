@@ -19,5 +19,9 @@ Branch `eebus2mqtt` = upstream tag `v0.8.0` plus, in `features/internal`,
 | 53d8b4c | fix(cs): decide on everything a write changes | not reported yet |
 | a7a5163 | fix(cs): deny a write with a message counter that is in use | not reported yet |
 
+`.golangci.yml` is migrated to the format of golangci-lint 2, and the lint step of
+`default.yml` uses the action that runs it: version 1 does not read a module of
+Go 1.25.
+
 Tags: `v0.8.0-sukramj.N`. The module path stays `github.com/enbility/eebus-go`;
 consumers use a `replace` directive. License: MIT, unchanged (see LICENSE).
