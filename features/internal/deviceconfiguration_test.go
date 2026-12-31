@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/enbility/eebus-go/api"
 	"github.com/enbility/eebus-go/features/internal"
 	shipmocks "github.com/enbility/ship-go/mocks"
 	spineapi "github.com/enbility/spine-go/api"
@@ -465,4 +466,46 @@ func (s *DeviceConfigurationSuite) addData() {
 	}
 	_, _ = s.remoteFeature.UpdateData(true, model.FunctionTypeDeviceConfigurationKeyValueListData, fData, nil, nil)
 	_ = s.localFeature.UpdateData(model.FunctionTypeDeviceConfigurationKeyValueListData, fData, nil, nil)
+}
+
+// a remote device may omit the keyId of a description
+func (s *DeviceConfigurationSuite) Test_GetKeyValueDataForFilter_DescriptionWithoutKeyId() {
+	keyName := model.DeviceConfigurationKeyNameTypePvCurtailmentLimitFactor
+	filter := model.DeviceConfigurationKeyValueDescriptionDataType{KeyName: &keyName}
+
+	values := &model.DeviceConfigurationKeyValueListDataType{
+		DeviceConfigurationKeyValueData: []model.DeviceConfigurationKeyValueDataType{
+			{KeyId: util.Ptr(model.DeviceConfigurationKeyIdType(1))},
+		},
+	}
+	_, fErr := s.remoteFeature.UpdateData(true, model.FunctionTypeDeviceConfigurationKeyValueListData, values, nil, nil)
+	assert.Nil(s.T(), fErr)
+
+	descriptions := &model.DeviceConfigurationKeyValueDescriptionListDataType{
+		DeviceConfigurationKeyValueDescriptionData: []model.DeviceConfigurationKeyValueDescriptionDataType{{KeyName: &keyName}},
+	}
+	_, fErr = s.remoteFeature.UpdateData(true, model.FunctionTypeDeviceConfigurationKeyValueDescriptionListData, descriptions, nil, nil)
+	assert.Nil(s.T(), fErr)
+
+	assert.NotPanics(s.T(), func() {
+		data, err := s.remoteSut.GetKeyValueDataForFilter(filter)
+		assert.ErrorIs(s.T(), err, api.ErrDataNotAvailable)
+		assert.Nil(s.T(), data)
+	})
+
+	// another description has it
+	descriptions = &model.DeviceConfigurationKeyValueDescriptionListDataType{
+		DeviceConfigurationKeyValueDescriptionData: []model.DeviceConfigurationKeyValueDescriptionDataType{
+			{KeyName: &keyName},
+			{KeyName: &keyName, KeyId: util.Ptr(model.DeviceConfigurationKeyIdType(1))},
+		},
+	}
+	_, fErr = s.remoteFeature.UpdateData(true, model.FunctionTypeDeviceConfigurationKeyValueDescriptionListData, descriptions, nil, nil)
+	assert.Nil(s.T(), fErr)
+
+	assert.NotPanics(s.T(), func() {
+		data, err := s.remoteSut.GetKeyValueDataForFilter(filter)
+		assert.NoError(s.T(), err)
+		assert.NotNil(s.T(), data)
+	})
 }

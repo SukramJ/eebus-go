@@ -1,8 +1,11 @@
 package cevc
 
 import (
+	"testing"
 	"time"
 
+	"github.com/enbility/eebus-go/api"
+	spineapi "github.com/enbility/spine-go/api"
 	"github.com/enbility/spine-go/model"
 	"github.com/enbility/spine-go/util"
 	"github.com/stretchr/testify/assert"
@@ -337,3 +340,89 @@ func requestPowerTableUpdate(t *testing.T, datagram model.DatagramType, localDev
 	assert.Nil(t, err)
 }
 */
+
+// a remote device may omit elements or send empty lists
+func (s *CemCEVCSuite) Test_IncompleteRemoteData() {
+	timeSeries := s.remoteDevice.FeatureByEntityTypeAndRole(s.evEntity, model.FeatureTypeTypeTimeSeries, model.RoleTypeServer)
+	incentiveTable := s.remoteDevice.FeatureByEntityTypeAndRole(s.evEntity, model.FeatureTypeTypeIncentiveTable, model.RoleTypeServer)
+	electricalConnection := s.remoteDevice.FeatureByEntityTypeAndRole(s.evEntity, model.FeatureTypeTypeElectricalConnection, model.RoleTypeServer)
+
+	update := func(feature spineapi.FeatureRemoteInterface, function model.FunctionType, data any) {
+		_, fErr := feature.UpdateData(true, function, data, nil, nil)
+		assert.Nil(s.T(), fErr)
+	}
+
+	s.T().Run("constraints without entries", func(t *testing.T) {
+		update(timeSeries, model.FunctionTypeTimeSeriesConstraintsListData, &model.TimeSeriesConstraintsListDataType{})
+		update(incentiveTable, model.FunctionTypeIncentiveTableConstraintsData, &model.IncentiveTableConstraintsDataType{})
+		assert.NotPanics(t, func() {
+			_, err := s.sut.TimeSlotConstraints(s.evEntity)
+			assert.ErrorIs(t, err, api.ErrDataNotAvailable)
+		})
+		assert.NotPanics(t, func() {
+			_, err := s.sut.IncentiveConstraints(s.evEntity)
+			assert.ErrorIs(t, err, api.ErrDataNotAvailable)
+		})
+	})
+
+	s.T().Run("incentive constraints without slot constraints", func(t *testing.T) {
+		update(incentiveTable, model.FunctionTypeIncentiveTableConstraintsData, &model.IncentiveTableConstraintsDataType{
+			IncentiveTableConstraints: []model.IncentiveTableConstraintsType{{}},
+		})
+		assert.NotPanics(t, func() {
+			_, err := s.sut.IncentiveConstraints(s.evEntity)
+			assert.ErrorIs(t, err, api.ErrDataNotAvailable)
+		})
+	})
+
+	s.T().Run("permitted range without maximum", func(t *testing.T) {
+		update(electricalConnection, model.FunctionTypeElectricalConnectionParameterDescriptionListData, &model.ElectricalConnectionParameterDescriptionListDataType{
+			ElectricalConnectionParameterDescriptionData: []model.ElectricalConnectionParameterDescriptionDataType{
+				{ParameterId: util.Ptr(model.ElectricalConnectionParameterIdType(0)), ScopeType: util.Ptr(model.ScopeTypeTypeACPower)},
+			},
+		})
+		update(electricalConnection, model.FunctionTypeElectricalConnectionPermittedValueSetListData, &model.ElectricalConnectionPermittedValueSetListDataType{
+			ElectricalConnectionPermittedValueSetData: []model.ElectricalConnectionPermittedValueSetDataType{
+				{
+					ParameterId:       util.Ptr(model.ElectricalConnectionParameterIdType(0)),
+					PermittedValueSet: []model.ScaledNumberSetType{{Range: []model.ScaledNumberRangeType{{}}}},
+				},
+			},
+		})
+		assert.NotPanics(t, func() {
+			_, err := s.sut.defaultPowerLimits(s.evEntity)
+			assert.Error(t, err)
+		})
+	})
+
+	update(timeSeries, model.FunctionTypeTimeSeriesDescriptionListData, &model.TimeSeriesDescriptionListDataType{
+		TimeSeriesDescriptionData: []model.TimeSeriesDescriptionDataType{
+			{TimeSeriesId: util.Ptr(model.TimeSeriesIdType(1)), TimeSeriesType: util.Ptr(model.TimeSeriesTypeTypeSingleDemand)},
+			{TimeSeriesId: util.Ptr(model.TimeSeriesIdType(2)), TimeSeriesType: util.Ptr(model.TimeSeriesTypeTypePlan)},
+		},
+	})
+	update(timeSeries, model.FunctionTypeTimeSeriesListData, &model.TimeSeriesListDataType{
+		TimeSeriesData: []model.TimeSeriesDataType{
+			{TimeSeriesId: util.Ptr(model.TimeSeriesIdType(1)), TimeSeriesSlot: []model.TimeSeriesSlotType{}},
+			{TimeSeriesId: util.Ptr(model.TimeSeriesIdType(2)), TimeSeriesSlot: []model.TimeSeriesSlotType{
+				{TimePeriod: &model.TimePeriodType{EndTime: model.NewAbsoluteOrRelativeTimeType("PT1H")}},
+			}},
+		},
+	})
+
+	s.T().Run("energy demand without slots", func(t *testing.T) {
+		assert.NotPanics(t, func() {
+			_, err := s.sut.EnergyDemand(s.evEntity)
+			assert.ErrorIs(t, err, api.ErrDataNotAvailable)
+		})
+	})
+
+	s.T().Run("plan slot without start", func(t *testing.T) {
+		assert.NotPanics(t, func() {
+			plan, err := s.sut.ChargePlan(s.evEntity)
+			assert.NoError(t, err)
+			assert.Len(t, plan.Slots, 1)
+			assert.WithinDuration(t, time.Now().Add(time.Hour), plan.Slots[0].End, time.Minute)
+		})
+	})
+}

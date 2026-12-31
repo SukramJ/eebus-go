@@ -532,3 +532,32 @@ func (s *CemOhPCFSuite) Test_isDataAvailable() {
 	available = s.sut.isDataAvailable(fData)
 	assert.Equal(s.T(), true, available)
 }
+
+// a remote device may omit the value
+func (s *CemOhPCFSuite) Test_OptionalPowerConsumption_WithoutValue() {
+	data := &model.SmartEnergyManagementPsDataType{
+		Alternatives: []model.SmartEnergyManagementPsAlternativesType{{
+			PowerSequence: []model.SmartEnergyManagementPsPowerSequenceType{{
+				Description:                   &model.PowerSequenceDescriptionDataType{SequenceId: util.Ptr(model.PowerSequenceIdType(1))},
+				State:                         &model.PowerSequenceStateDataType{State: util.Ptr(model.PowerSequenceStateTypeInactive)},
+				OperatingConstraintsInterrupt: &model.OperatingConstraintsInterruptDataType{},
+				PowerTimeSlot: []model.SmartEnergyManagementPsPowerTimeSlotType{{
+					ValueList: &model.SmartEnergyManagementPsPowerTimeSlotValueListType{
+						Value: []model.PowerTimeSlotValueDataType{
+							{ValueType: util.Ptr(model.PowerTimeSlotValueTypeTypePower)},
+							{ValueType: util.Ptr(model.PowerTimeSlotValueTypeTypePowerMax)},
+						},
+					},
+				}},
+			}},
+		}},
+	}
+	rFeature := s.remoteDevice.FeatureByEntityTypeAndRole(s.monitoredEntity, model.FeatureTypeTypeSmartEnergyManagementPs, model.RoleTypeServer)
+	_, fErr := rFeature.UpdateData(true, model.FunctionTypeSmartEnergyManagementPsData, data, nil, nil)
+	assert.Nil(s.T(), fErr)
+
+	assert.NotPanics(s.T(), func() {
+		_, err := s.sut.OptionalPowerConsumption(s.monitoredEntity)
+		assert.ErrorContains(s.T(), err, "no power value")
+	})
+}

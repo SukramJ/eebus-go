@@ -217,3 +217,21 @@ func (s *IncentiveTableSuite) addConstraints() {
 	_ = s.localFeature.UpdateData(model.FunctionTypeIncentiveTableConstraintsData, fData, nil, nil)
 	_, _ = s.remoteFeature.UpdateData(true, model.FunctionTypeIncentiveTableConstraintsData, fData, nil, nil)
 }
+
+// a remote device may omit the tariff description
+func (s *IncentiveTableSuite) Test_GetDescriptionsForFilter_WithoutTariffDescription() {
+	data := &model.IncentiveTableDescriptionDataType{
+		IncentiveTableDescription: []model.IncentiveTableDescriptionType{
+			{},
+			{TariffDescription: &model.TariffDescriptionDataType{TariffId: util.Ptr(model.TariffIdType(0))}},
+		},
+	}
+	_, fErr := s.remoteFeature.UpdateData(true, model.FunctionTypeIncentiveTableDescriptionData, data, nil, nil)
+	assert.Nil(s.T(), fErr)
+
+	assert.NotPanics(s.T(), func() {
+		result, err := s.remoteSut.GetDescriptionsForFilter(model.TariffDescriptionDataType{})
+		assert.NoError(s.T(), err)
+		assert.Len(s.T(), result, 1)
+	})
+}

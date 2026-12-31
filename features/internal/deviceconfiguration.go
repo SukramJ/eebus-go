@@ -1,6 +1,8 @@
 package internal
 
 import (
+	"slices"
+
 	"github.com/enbility/eebus-go/api"
 	spineapi "github.com/enbility/spine-go/api"
 	"github.com/enbility/spine-go/model"
@@ -113,15 +115,21 @@ func (d *DeviceConfigurationCommon) GetKeyValueDataForFilter(filter model.Device
 		return nil, api.ErrDataNotAvailable
 	}
 
-	description := descriptions[0]
-
 	data, err := featureDataCopyOfType[model.DeviceConfigurationKeyValueListDataType](d.featureLocal, d.featureRemote, function)
 	if err != nil || data == nil || data.DeviceConfigurationKeyValueData == nil {
 		return nil, api.ErrDataNotAvailable
 	}
 
+	// use the first description with a keyId, a remote device may omit it
+	index := slices.IndexFunc(descriptions, func(description model.DeviceConfigurationKeyValueDescriptionDataType) bool {
+		return description.KeyId != nil
+	})
+	if index < 0 {
+		return nil, api.ErrDataNotAvailable
+	}
+
 	for _, item := range data.DeviceConfigurationKeyValueData {
-		if item.KeyId != nil && *item.KeyId == *description.KeyId {
+		if item.KeyId != nil && *item.KeyId == *descriptions[index].KeyId {
 			return &item, nil
 		}
 	}
