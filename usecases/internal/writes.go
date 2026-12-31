@@ -3,6 +3,8 @@ package internal
 import (
 	"errors"
 	"reflect"
+	"sync"
+	"time"
 
 	spineapi "github.com/enbility/spine-go/api"
 	"github.com/enbility/spine-go/model"
@@ -11,6 +13,62 @@ import (
 // ErrWriteFormNotSupported is returned for a write that changes data of the use
 // case in a way its entries do not state, so the application can not decide on it
 var ErrWriteFormNotSupported = errors.New("combination of filters and entries not supported")
+
+// approvedWriteRetention is how long an approved write is remembered. It has to
+// be longer than a write can wait for its approvals: spine-go drops it after
+// 10 seconds, if the application did not set another timeout.
+const approvedWriteRetention = time.Minute
+
+type writeKey struct {
+	device  spineapi.DeviceRemoteInterface
+	counter model.MsgCounterType
+}
+
+// ApprovedWrites remembers the writes a use case approved on its own, because
+// they do not contain its data. spine-go counts the approvals by message counter,
+// so another write with the same counter must not be approved as well.
+//
+// The zero value is ready to use.
+type ApprovedWrites struct {
+	mux   sync.Mutex
+	known map[writeKey]struct{}
+	order []approvedWrite // the oldest first
+}
+
+type approvedWrite struct {
+	key writeKey
+	at  time.Time
+}
+
+// Add remembers the write and returns false if the device already sent
+// another one with the same message counter
+func (a *ApprovedWrites) Add(msg *spineapi.Message) bool {
+	return a.addAt(msg, time.Now())
+}
+
+func (a *ApprovedWrites) addAt(msg *spineapi.Message, now time.Time) bool {
+	key := writeKey{device: msg.DeviceRemote, counter: *msg.RequestHeader.MsgCounter}
+
+	a.mux.Lock()
+	defer a.mux.Unlock()
+
+	for len(a.order) > 0 && now.Sub(a.order[0].at) > approvedWriteRetention {
+		delete(a.known, a.order[0].key)
+		a.order = a.order[1:]
+	}
+
+	if _, exists := a.known[key]; exists {
+		return false
+	}
+
+	if a.known == nil {
+		a.known = make(map[writeKey]struct{})
+	}
+	a.known[key] = struct{}{}
+	a.order = append(a.order, approvedWrite{key: key, at: now})
+
+	return true
+}
 
 // LimitWriteRequiresApproval checks if an incoming load control limit write
 // changes the limit with the given id

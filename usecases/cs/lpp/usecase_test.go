@@ -169,3 +169,27 @@ func (s *CsLPPSuite) Test_deviceConfigurationWriteCB() {
 func (s *CsLPPSuite) Test_UpdateUseCaseAvailability() {
 	s.sut.UpdateUseCaseAvailability(true)
 }
+
+// the event callback is optional, without it nobody can approve a write
+func (s *CsLPPSuite) Test_WriteCB_WithoutEventCallback() {
+	s.sut.EventCB = nil
+
+	msg := &spineapi.Message{
+		RequestHeader: &model.HeaderType{MsgCounter: util.Ptr(model.MsgCounterType(700))},
+		Cmd: model.CmdType{
+			LoadControlLimitListData: &model.LoadControlLimitListDataType{
+				LoadControlLimitData: []model.LoadControlLimitDataType{{LimitId: util.Ptr(model.LoadControlLimitIdType(0))}},
+			},
+			DeviceConfigurationKeyValueListData: &model.DeviceConfigurationKeyValueListDataType{
+				DeviceConfigurationKeyValueData: []model.DeviceConfigurationKeyValueDataType{{KeyId: util.Ptr(model.DeviceConfigurationKeyIdType(0))}},
+			},
+		},
+		DeviceRemote: s.remoteDevice,
+		EntityRemote: s.monitoredEntity,
+	}
+
+	assert.NotPanics(s.T(), func() { s.sut.loadControlWriteCB(msg) })
+	assert.NotPanics(s.T(), func() { s.sut.deviceConfigurationWriteCB(msg) })
+	assert.Empty(s.T(), s.sut.pendingLimits)
+	assert.Empty(s.T(), s.sut.pendingDeviceConfigs)
+}

@@ -8,6 +8,7 @@ import (
 	"github.com/enbility/eebus-go/features/server"
 	spineapi "github.com/enbility/spine-go/api"
 	"github.com/enbility/spine-go/model"
+	"github.com/enbility/spine-go/spine"
 	"github.com/enbility/spine-go/util"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -109,6 +110,72 @@ func config(id *model.DeviceConfigurationKeyIdType, value float64) model.DeviceC
 		KeyId: id,
 		Value: &model.DeviceConfigurationKeyValueValueType{ScaledNumber: model.NewScaledNumberType(value)},
 	}
+}
+
+// A write is only applied with the decision of the application, also if the
+// remote device repeats the message counter while the first write is pending
+func TestCSWriteWithPendingMessageCounterIsDenied(t *testing.T) {
+	t.Run("limit", func(t *testing.T) {
+		s := newCSWriteSetup(t)
+		before := stored(t, s.loadControl, model.FunctionTypeLoadControlLimitListData)
+
+		partial := model.NewFilterTypePartial()
+		s.write(t, s.loadControl, 7, limits(limit(s.consumptionLimit, 5000)), partial, nil)
+		require.Len(t, s.lpc.PendingConsumptionLimits(), 1)
+		s.write(t, s.loadControl, 7, limits(limit(s.consumptionLimit, 9000)), partial, nil)
+
+		assert.Equal(t, before, stored(t, s.loadControl, model.FunctionTypeLoadControlLimitListData))
+
+		s.approve(7)
+		assert.Equal(t, before, stored(t, s.loadControl, model.FunctionTypeLoadControlLimitListData))
+
+		// the next one is handled as usual
+		s.write(t, s.loadControl, 8, limits(limit(s.consumptionLimit, 6000)), partial, nil)
+		s.approve(8)
+		value, err := s.lpc.ConsumptionLimit()
+		assert.NoError(t, err)
+		assert.Equal(t, 6000.0, value.Value)
+	})
+
+	t.Run("configuration", func(t *testing.T) {
+		s := newCSWriteSetup(t)
+		before := stored(t, s.localFeature, model.FunctionTypeDeviceConfigurationKeyValueListData)
+
+		partial := model.NewFilterTypePartial()
+		s.write(t, s.localFeature, 7, configs(config(s.failsafeConsumption, 5000)), partial, nil)
+		require.Len(t, s.lpc.PendingDeviceConfigurations(), 1)
+		s.write(t, s.localFeature, 7, configs(config(s.failsafeConsumption, 9000)), partial, nil)
+
+		assert.Equal(t, before, stored(t, s.localFeature, model.FunctionTypeDeviceConfigurationKeyValueListData))
+	})
+}
+
+// After a reconnect the remote device counts its messages from the start
+func TestCSWriteWithMessageCounterOfPreviousConnection(t *testing.T) {
+	s := newCSWriteSetup(t)
+	partial := model.NewFilterTypePartial()
+
+	// never answered
+	s.write(t, s.loadControl, 7, limits(limit(s.consumptionLimit, 5000)), partial, nil)
+	s.write(t, s.localFeature, 8, configs(config(s.failsafeConsumption, 5000)), partial, nil)
+
+	// spine-go forgets the approvals of a closed connection, another SKI has the same effect
+	remoteDevice := spine.NewDeviceRemote(s.localFeature.Device(), "AnotherRemoteSki", spine.NewSender(&WriteMessageHandler{}))
+	remoteEntity := spine.NewEntityRemote(remoteDevice, model.EntityTypeTypeGridGuard, spine.NewAddressEntityType([]uint{1}))
+	remoteDevice.AddEntity(remoteEntity)
+	s.remoteFeature = spine.NewFeatureRemote(1, remoteEntity, model.FeatureTypeTypeGeneric, model.RoleTypeClient)
+	remoteEntity.AddFeature(s.remoteFeature)
+
+	s.write(t, s.loadControl, 7, limits(limit(s.consumptionLimit, 9000)), partial, nil)
+	assert.Equal(t, 9000.0, s.lpc.PendingConsumptionLimits()[7].Value)
+	value, err := s.lpc.ConsumptionLimit()
+	assert.NoError(t, err)
+	assert.Equal(t, 0.0, value.Value)
+
+	s.write(t, s.localFeature, 8, configs(config(s.failsafeConsumption, 9000)), partial, nil)
+	pending := s.lpc.PendingDeviceConfigurations()[8]
+	require.Len(t, pending, 1)
+	assert.Equal(t, 9000.0, pending[0].Value.ScaledNumber.GetValue())
 }
 
 // The application decides on the entries it is told about, so a write that

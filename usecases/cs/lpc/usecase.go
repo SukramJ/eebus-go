@@ -16,11 +16,20 @@ import (
 	"github.com/enbility/spine-go/util"
 )
 
+// reasons for denying a write without asking the application
+const (
+	reasonCounterInUse  = "message counter is already used by another write"
+	reasonNoApplication = "no application to approve the write"
+)
+
 type LPC struct {
 	*usecase.UseCaseBase
 
 	pendingMux    sync.Mutex
 	pendingLimits map[model.MsgCounterType]*spineapi.Message
+
+	approvedLimits        internal.ApprovedWrites // limit writes that are not for this use case
+	approvedDeviceConfigs internal.ApprovedWrites // device configuration writes that are not for this use case
 
 	pendingDeviceConfigMux sync.Mutex
 	pendingDeviceConfigs   map[model.MsgCounterType]*spineapi.Message
@@ -167,21 +176,28 @@ func (e *LPC) loadControlWriteCB(msg *spineapi.Message) {
 		return
 	}
 
-	if approvalRequired {
-		e.pendingMux.Lock()
-		if _, exists := e.pendingLimits[*msg.RequestHeader.MsgCounter]; !exists {
-			e.pendingLimits[*msg.RequestHeader.MsgCounter] = msg
-			// Unlock before calling EventCB to avoid deadlock (EventCB will need to read pendingLimits)
-			e.pendingMux.Unlock()
-			e.EventCB(msg.DeviceRemote.Ski(), msg.DeviceRemote, msg.EntityRemote, LimitWriteApprovalRequired)
-			return
-		}
-		e.pendingMux.Unlock()
-		return
+	e.pendingMux.Lock()
+	pending, exists := e.pendingLimits[*msg.RequestHeader.MsgCounter]
+	// a left over from a previous connection is replaced
+	exists = exists && pending.DeviceRemote == msg.DeviceRemote
+	ask := approvalRequired && !exists && e.EventCB != nil
+	if ask {
+		e.pendingLimits[*msg.RequestHeader.MsgCounter] = msg
 	}
+	e.pendingMux.Unlock()
 
-	// approve, because this is no request for this usecase
-	go e.approveOrDenyConsumptionLimit(msg, true, "")
+	switch {
+	case ask:
+		e.EventCB(msg.DeviceRemote.Ski(), msg.DeviceRemote, msg.EntityRemote, LimitWriteApprovalRequired)
+	case approvalRequired && !exists:
+		go e.approveOrDenyConsumptionLimit(msg, false, reasonNoApplication)
+	case exists || !e.approvedLimits.Add(msg):
+		// spine-go counts approvals by message counter, so another one would count for the first write
+		go e.approveOrDenyConsumptionLimit(msg, false, reasonCounterInUse)
+	default:
+		// approve, because this is no request for this usecase
+		go e.approveOrDenyConsumptionLimit(msg, true, "")
+	}
 }
 
 func (e *LPC) approveOrDenyDeviceConfiguration(msg *spineapi.Message, approve bool, reason string) {
@@ -219,21 +235,29 @@ func (e *LPC) deviceConfigurationWriteCB(msg *spineapi.Message) {
 		return
 	}
 
-	if approvalRequired {
-		e.pendingDeviceConfigMux.Lock()
-		if _, exists := e.pendingDeviceConfigs[*msg.RequestHeader.MsgCounter]; !exists {
-			e.pendingDeviceConfigs[*msg.RequestHeader.MsgCounter] = msg
-			// Unlock before calling EventCB to avoid deadlock (EventCB will need to read pendingDeviceConfigs)
-			e.pendingDeviceConfigMux.Unlock()
-			e.EventCB(msg.DeviceRemote.Ski(), msg.DeviceRemote, msg.EntityRemote, ConfigurationWriteApprovalRequired)
-			return
-		}
-		e.pendingDeviceConfigMux.Unlock()
-		return
+	e.pendingDeviceConfigMux.Lock()
+	pending, exists := e.pendingDeviceConfigs[*msg.RequestHeader.MsgCounter]
+	// a left over from a previous connection is replaced
+	exists = exists && pending.DeviceRemote == msg.DeviceRemote
+	ask := approvalRequired && !exists && e.EventCB != nil
+	if ask {
+		e.pendingDeviceConfigs[*msg.RequestHeader.MsgCounter] = msg
 	}
+	// Unlock before calling EventCB to avoid deadlock (EventCB will need to read pendingDeviceConfigs)
+	e.pendingDeviceConfigMux.Unlock()
 
-	// If neither a failsafe duration nor a failsafe limit were set this message does not pertain to this use case so we accept
-	go e.approveOrDenyDeviceConfiguration(msg, true, "")
+	switch {
+	case ask:
+		e.EventCB(msg.DeviceRemote.Ski(), msg.DeviceRemote, msg.EntityRemote, ConfigurationWriteApprovalRequired)
+	case approvalRequired && !exists:
+		go e.approveOrDenyDeviceConfiguration(msg, false, reasonNoApplication)
+	case exists || !e.approvedDeviceConfigs.Add(msg):
+		// spine-go counts approvals by message counter, so another one would count for the first write
+		go e.approveOrDenyDeviceConfiguration(msg, false, reasonCounterInUse)
+	default:
+		// If neither a failsafe duration nor a failsafe limit were set this message does not pertain to this use case so we accept
+		go e.approveOrDenyDeviceConfiguration(msg, true, "")
+	}
 }
 
 func (e *LPC) AddFeatures() error {
