@@ -12,6 +12,8 @@ import (
 )
 
 // Check if an incoming device configuration write requires write approval, if yes return `true` otherwise `false`
+//
+// Returns ErrWriteFormNotSupported if the write changes one of the configurations in a way its entries do not state
 func ConfigurationWriteRequiresApproval(msg *spineapi.Message, localEntity spineapi.EntityLocalInterface, configsToApprove map[model.DeviceConfigurationKeyNameType]struct{}) (bool, error) {
 	if msg.RequestHeader == nil || msg.RequestHeader.MsgCounter == nil ||
 		msg.Cmd.DeviceConfigurationKeyValueListData == nil {
@@ -36,24 +38,45 @@ func ConfigurationWriteRequiresApproval(msg *spineapi.Message, localEntity spine
 		return false, err
 	}
 
-	for _, deviceKeyValueData := range data.DeviceConfigurationKeyValueData {
-		description, err := dc.GetKeyValueDescriptionFoKeyId(*deviceKeyValueData.KeyId)
-		if description == nil || err != nil {
-			logging.Log().Debug("ConfigurationWriteRequiresApproval: no device configuration for KeyID found: ", *deviceKeyValueData.KeyId)
+	// the keys we care about
+	var keyIds []model.DeviceConfigurationKeyIdType
+	for keyName := range configsToApprove {
+		descriptions, err := dc.GetKeyValueDescriptionsForFilter(model.DeviceConfigurationKeyValueDescriptionDataType{KeyName: &keyName})
+		if err != nil {
 			continue
 		}
-
-		if description.KeyName == nil {
-			logging.Log().Debugf("ConfigurationWriteRequiresApproval: invalid internal data (KeyName not set on DeviceConfigurationKeyValueDescriptionDataType with key %s)", *deviceKeyValueData.KeyId)
-			continue
-		}
-
-		// Only ask for write approval if at least one of the configurations we care about is trying to be set
-		if _, exists := configsToApprove[*description.KeyName]; exists {
-			return true, nil
+		for _, description := range descriptions {
+			if description.KeyId != nil {
+				keyIds = append(keyIds, *description.KeyId)
+			}
 		}
 	}
-	return false, nil
+
+	var entries []writeEntry[model.DeviceConfigurationKeyIdType]
+	for _, item := range data.DeviceConfigurationKeyValueData {
+		entries = append(entries, writeEntry[model.DeviceConfigurationKeyIdType]{id: item.KeyId, hasValue: item.Value != nil})
+	}
+
+	// Only ask for write approval if at least one of the configurations we care about is trying to be set
+	return writeRequiresApproval(msg, writeForm[model.DeviceConfigurationKeyIdType]{
+		function: model.FunctionTypeDeviceConfigurationKeyValueListData,
+		entries:  entries,
+		ids:      keyIds,
+		item: func(id model.DeviceConfigurationKeyIdType) any {
+			return &model.DeviceConfigurationKeyValueDataType{KeyId: &id}
+		},
+		selectorId: func(selector any) *model.DeviceConfigurationKeyIdType {
+			if s, ok := selector.(*model.DeviceConfigurationKeyValueListDataSelectorsType); ok {
+				return s.KeyId
+			}
+			return nil
+		},
+		// a value can only be replaced
+		mayDelete: func(elements any, entry writeEntry[model.DeviceConfigurationKeyIdType]) bool {
+			e, ok := elements.(*model.DeviceConfigurationKeyValueDataElementsType)
+			return ok && namesOnly(e, "Value") && entry.hasValue
+		},
+	})
 }
 
 // Extract the device configuration writes from each pending message and return them grouped in a map by msgCounter

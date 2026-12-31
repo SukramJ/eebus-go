@@ -158,23 +158,27 @@ func (e *LPC) loadControlWriteCB(msg *spineapi.Message) {
 		return
 	}
 
-	e.pendingMux.Lock()
+	approvalRequired, err := internal.LimitWriteRequiresApproval(msg, limitId)
+	if err != nil {
+		// Not approved, so it is not applied. It is not denied either, as an application with its own
+		// approval callback can state a better reason. Otherwise the remote device gets an error
+		// once the write timeout is over.
+		logging.Log().Debug("LPC loadControlWriteCB:", err)
+		return
+	}
 
-	// check if there is a matching limitId in the data
-	for _, item := range data.LoadControlLimitData {
-		if item.LimitId == nil ||
-			limitId != *item.LimitId {
-			continue
-		}
-
-		if _, ok := e.pendingLimits[*msg.RequestHeader.MsgCounter]; !ok {
+	if approvalRequired {
+		e.pendingMux.Lock()
+		if _, exists := e.pendingLimits[*msg.RequestHeader.MsgCounter]; !exists {
 			e.pendingLimits[*msg.RequestHeader.MsgCounter] = msg
+			// Unlock before calling EventCB to avoid deadlock (EventCB will need to read pendingLimits)
 			e.pendingMux.Unlock()
 			e.EventCB(msg.DeviceRemote.Ski(), msg.DeviceRemote, msg.EntityRemote, LimitWriteApprovalRequired)
 			return
 		}
+		e.pendingMux.Unlock()
+		return
 	}
-	e.pendingMux.Unlock()
 
 	// approve, because this is no request for this usecase
 	go e.approveOrDenyConsumptionLimit(msg, true, "")
@@ -205,6 +209,11 @@ func (e *LPC) deviceConfigurationWriteCB(msg *spineapi.Message) {
 		model.DeviceConfigurationKeyNameTypeFailsafeDurationMinimum:             {},
 	}
 	approvalRequired, err := internal.ConfigurationWriteRequiresApproval(msg, e.LocalEntity, configsToApprove)
+	if errors.Is(err, internal.ErrWriteFormNotSupported) {
+		logging.Log().Debug("LPC deviceConfigurationWriteCB:", err)
+		go e.approveOrDenyDeviceConfiguration(msg, false, err.Error())
+		return
+	}
 	if err != nil {
 		logging.Log().Errorf("LPC deviceConfigurationWriteCB: %s", err.Error())
 		return
