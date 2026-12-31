@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"github.com/enbility/eebus-go/api"
 	spineapi "github.com/enbility/spine-go/api"
 	"github.com/enbility/spine-go/model"
 	"github.com/enbility/spine-go/util"
@@ -220,4 +221,55 @@ func (s *UseCaseSuite) Test_useCaseDataUpdate_PMCP() {
 
 	result = s.uc.IsScenarioAvailableAtEntity(s.monitoredEntity, 1)
 	assert.True(s.T(), result)
+}
+
+// a message that contains a use case many times is one change
+func (s *UseCaseSuite) Test_useCaseDataUpdate_RepeatedUseCase() {
+	events := 0
+	s.uc.EventCB = func(string, spineapi.DeviceRemoteInterface, spineapi.EntityRemoteInterface, api.EventType) {
+		events++
+	}
+
+	nodeFeature := s.remoteDevice.FeatureByAddress(&model.FeatureAddressType{
+		Device:  s.monitoredEntity.Device().Address(),
+		Entity:  []model.AddressEntityType{0},
+		Feature: util.Ptr(model.AddressFeatureType(0)),
+	})
+	update := func(scenarios ...[]model.UseCaseScenarioSupportType) {
+		info := model.UseCaseInformationDataType{
+			Address: &model.FeatureAddressType{Entity: s.monitoredEntity.Address().Entity},
+			Actor:   util.Ptr(model.UseCaseActorTypeEV),
+		}
+		for _, scenario := range scenarios {
+			info.UseCaseSupport = append(info.UseCaseSupport, model.UseCaseSupportType{
+				UseCaseName:     util.Ptr(useCaseName),
+				ScenarioSupport: scenario,
+			})
+		}
+		data := &model.NodeManagementUseCaseDataType{UseCaseInformation: []model.UseCaseInformationDataType{info}}
+		_, fErr := nodeFeature.UpdateData(true, model.FunctionTypeNodeManagementUseCaseData, data, nil, nil)
+		assert.Nil(s.T(), fErr)
+		s.uc.useCaseDataUpdate(spineapi.EventPayload{Device: s.remoteDevice, Data: data})
+	}
+
+	two, three := []model.UseCaseScenarioSupportType{2}, []model.UseCaseScenarioSupportType{3}
+	var alternating [][]model.UseCaseScenarioSupportType
+	for range 500 {
+		alternating = append(alternating, two, three)
+	}
+
+	update(alternating...)
+	assert.Equal(s.T(), 1, events)
+	assert.Equal(s.T(), []uint{3}, s.uc.AvailableScenariosForEntity(s.monitoredEntity))
+
+	// nothing changed
+	update(alternating...)
+	assert.Equal(s.T(), 1, events)
+
+	// every change by another message is reported
+	update(two)
+	assert.Equal(s.T(), 2, events)
+	assert.Equal(s.T(), []uint{2}, s.uc.AvailableScenariosForEntity(s.monitoredEntity))
+	update(three)
+	assert.Equal(s.T(), 3, events)
 }

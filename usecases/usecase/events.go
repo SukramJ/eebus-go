@@ -47,6 +47,10 @@ func (u *UseCaseBase) useCaseDataUpdate(
 ) {
 	remoteDevice := payload.Device
 
+	// the message may contain the use case more than once, the last one counts for an entity
+	supportedByEntity := map[spineapi.EntityRemoteInterface][]model.UseCaseScenarioSupportType{}
+	var entities []spineapi.EntityRemoteInterface
+
 	// go over the use cases and check which entity of the remote device supports the usecase
 	ucs := remoteDevice.UseCases()
 	for _, uc := range ucs {
@@ -93,40 +97,56 @@ func (u *UseCaseBase) useCaseDataUpdate(
 					continue
 				}
 
-				supportedScenarios := []model.UseCaseScenarioSupportType{}
-
-				// go over each scenario this use case supports and check if the required server features are available
-				for _, scenario := range u.useCaseScenarios {
-					if !slices.Contains(support.ScenarioSupport, scenario.Scenario) {
-						continue
-					}
-
-					// check if the required server features are available
-					// (sorted below, so work on a copy: events are handled concurrently)
-					requiredServerFeatures := slices.Clone(u.requiredServerFeaturesForScenario(scenario.Scenario))
-					foundMatchingServerFeatures := []model.FeatureTypeType{}
-					for _, feature := range entity.Features() {
-						if feature.Role() != model.RoleTypeServer ||
-							!slices.Contains(requiredServerFeatures, feature.Type()) {
-							continue
-						}
-
-						foundMatchingServerFeatures = append(foundMatchingServerFeatures, feature.Type())
-					}
-
-					// check if the minimum required server features are available
-					slices.Sort(foundMatchingServerFeatures)
-					slices.Sort(requiredServerFeatures)
-
-					if slices.Compare(requiredServerFeatures, foundMatchingServerFeatures) != 0 {
-						continue
-					}
-
-					supportedScenarios = append(supportedScenarios, scenario.Scenario)
+				if _, exists := supportedByEntity[entity]; !exists {
+					entities = append(entities, entity)
 				}
-
-				u.updateRemoteEntityScenarios(entity, supportedScenarios)
+				supportedByEntity[entity] = support.ScenarioSupport
 			}
 		}
 	}
+
+	// report at most one change per entity
+	for _, entity := range entities {
+		u.updateRemoteEntityScenarios(entity, u.availableScenarios(entity, supportedByEntity[entity]))
+	}
+}
+
+// return the scenarios out of the ones the remote entity supports, for which it has the required server features
+func (u *UseCaseBase) availableScenarios(
+	entity spineapi.EntityRemoteInterface,
+	supported []model.UseCaseScenarioSupportType,
+) []model.UseCaseScenarioSupportType {
+	supportedScenarios := []model.UseCaseScenarioSupportType{}
+
+	// go over each scenario this use case supports and check if the required server features are available
+	for _, scenario := range u.useCaseScenarios {
+		if !slices.Contains(supported, scenario.Scenario) {
+			continue
+		}
+
+		// check if the required server features are available
+		// (sorted below, so work on a copy: events are handled concurrently)
+		requiredServerFeatures := slices.Clone(u.requiredServerFeaturesForScenario(scenario.Scenario))
+		foundMatchingServerFeatures := []model.FeatureTypeType{}
+		for _, feature := range entity.Features() {
+			if feature.Role() != model.RoleTypeServer ||
+				!slices.Contains(requiredServerFeatures, feature.Type()) {
+				continue
+			}
+
+			foundMatchingServerFeatures = append(foundMatchingServerFeatures, feature.Type())
+		}
+
+		// check if the minimum required server features are available
+		slices.Sort(foundMatchingServerFeatures)
+		slices.Sort(requiredServerFeatures)
+
+		if slices.Compare(requiredServerFeatures, foundMatchingServerFeatures) != 0 {
+			continue
+		}
+
+		supportedScenarios = append(supportedScenarios, scenario.Scenario)
+	}
+
+	return supportedScenarios
 }
